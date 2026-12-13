@@ -1,5 +1,4 @@
 #include <dirent.h>
-#include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -14,6 +13,8 @@
 #define KSUD       "/data/adb/ksud"
 #define PREFS_PATH "/data/user_de/0/df.root/shared_prefs/dfroot.xml"
 #define MODULES_DIR "/data/adb/modules"
+#define APD_STAGE   "/data/user_de/0/df.root/apd"
+#define APD         "/data/adb/apd"
 
 static int pref_true(const char *buf, const char *key)
 {
@@ -140,7 +141,8 @@ static int late_load_running(void)
         buf[n] = '\0';
         for (int i = 0; i < n; i++)
             if (!buf[i]) buf[i] = ' ';
-        if (strstr(buf, "ksud") && strstr(buf, "late-load")) {
+        if ((strstr(buf, "ksud") && strstr(buf, "late-load")) || 
+    (strstr(buf, "apd") && strstr(buf, "late-load"))) {
             found = 1;
             break;
         }
@@ -179,19 +181,8 @@ static void touch(const char *path)
 static int disable_modules(void)
 {
     DIR *dir = opendir(MODULES_DIR);
-    if (!dir) {
-        /* A manager that has never had a module installed has no MODULES_DIR at all, and this step
-         * exists only so that no module is left enabled - which an absent directory already
-         * satisfies. Returning -1 here used to cost the entire root: main() touches dfme1 and exits
-         * before ksud is ever started, so a user who switched the Modules card off on such a device
-         * could not get root at all, and KernelSU with no modules installed is the ordinary state of
-         * an untouched install. Anything other than ENOENT - permission, I/O - is a real failure and
-         * still aborts. Nothing is logged: bootstrap has no stdout channel, its only voice is the
-         * dfm and dfme nodes exp.c polls, and "there was nothing to disable" has nothing to say. */
-        if (errno == ENOENT)
-            return 0;
+    if (!dir)
         return -1;
-    }
 
     struct dirent *ent;
     while ((ent = readdir(dir))) {
@@ -231,7 +222,18 @@ int main(void)
         }
     }
 
-    touch("/dev/dfm5");    
+    touch("/dev/dfm5");
+int is_apatch = (strcmp(su_manager, "me.bmax.apatch") == 0);
+if (is_apatch) {
+    if (run_ctx(NULL, (char *[]){ APD_STAGE, "late-load", NULL }) == 0) {
+        touch("/dev/dfm6");
+        if (soft_reboot) {
+            while (late_load_running()) sleep(1);
+        }
+    } else {
+        touch("/dev/dfme2");
+    }
+} else {
     if (run_ctx(NULL, (char *[]){ KSUD_STAGE, "late-load", "--package-name", su_manager, NULL }) == 0) {
         touch("/dev/dfm6");
         if (soft_reboot) {
@@ -241,6 +243,8 @@ int main(void)
     } else {
         touch("/dev/dfme2");
     }
-        
+}
+
+    run_ctx(NULL, (char *[]){ "/system/bin/rmmod", "dfroot", NULL });
     return 0;
 }
